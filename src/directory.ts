@@ -6,6 +6,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
+import { execFileSync } from 'child_process';
 
 /**
  * CodeGraph directory name
@@ -39,6 +40,12 @@ export function isInitialized(projectRoot: string): boolean {
  * Walks up from the given path to find a CodeGraph-initialized project,
  * similar to how git finds .git/ directories.
  *
+ * If no .codegraph/ is found by walking up, falls back to checking whether
+ * `startPath` belongs to a git worktree: the git common-dir (the main repo's
+ * .git directory) is used to locate the main repo root, where a shared
+ * .codegraph/ may live. This handles "side-by-side" worktree layouts where
+ * the worktree directory is NOT a child of the main repo directory.
+ *
  * @param startPath - Directory to start searching from
  * @returns The project root containing .codegraph/, or null if not found
  */
@@ -60,7 +67,49 @@ export function findNearestCodeGraphRoot(startPath: string): string | null {
     return current;
   }
 
+  // Fallback: side-by-side git worktree layout.
+  // E.g. main-repo/ and main-repo-worktrees/feature-x/ are siblings.
+  // `git rev-parse --git-common-dir` points to the main repo's .git dir;
+  // its parent is the main repo root, which may contain .codegraph/.
+  const commonDir = getGitCommonDir(startPath);
+  if (commonDir) {
+    const mainRepoRoot = path.dirname(commonDir); // common-dir is .../.git
+    if (isInitialized(mainRepoRoot)) {
+      return mainRepoRoot;
+    }
+  }
+
   return null;
+}
+
+/**
+ * Return the path to the git *common* directory for the repo containing `dir`,
+ * or `null` when `dir` is not inside a git repo or git is unavailable.
+ *
+ * `--git-common-dir` resolves to the main repo's .git directory (shared across
+ * all worktrees), unlike `--git-dir` which points to the worktree-local git dir.
+ */
+function getGitCommonDir(dir: string): string | null {
+  try {
+    const out = execFileSync('git', ['rev-parse', '--git-common-dir'], {
+      cwd: dir,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      windowsHide: true,
+    }).trim();
+    return out ? realpath(path.resolve(dir, out)) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Resolve symlinks; return absolute path on best-effort basis. */
+function realpath(p: string): string {
+  try {
+    return fs.realpathSync(path.resolve(p));
+  } catch {
+    return path.resolve(p);
+  }
 }
 
 /**

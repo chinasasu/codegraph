@@ -25,7 +25,7 @@
 import { Command } from 'commander';
 import * as path from 'path';
 import * as fs from 'fs';
-import { getCodeGraphDir, isInitialized } from '../directory';
+import { getCodeGraphDir, isInitialized, findNearestCodeGraphRoot } from '../directory';
 import { detectWorktreeIndexMismatch, worktreeMismatchWarning } from '../sync/worktree';
 import { createShimmerProgress } from '../ui/shimmer-progress';
 import { getGlyphs } from '../ui/glyphs';
@@ -159,6 +159,10 @@ program
  * Resolve project path from argument or current directory
  * Walks up parent directories to find nearest initialized CodeGraph project
  * (must have .codegraph/codegraph.db, not just .codegraph/lessons.db)
+ *
+ * Uses findNearestCodeGraphRoot which includes a git-worktree fallback for
+ * side-by-side worktree layouts (where the worktree directory is not a child
+ * of the main repo directory).
  */
 function resolveProjectPath(pathArg?: string): string {
   const absolutePath = path.resolve(pathArg || process.cwd());
@@ -168,19 +172,11 @@ function resolveProjectPath(pathArg?: string): string {
     return absolutePath;
   }
 
-  // Walk up to find nearest parent with CodeGraph initialized
-  // Note: findNearestCodeGraphRoot finds any .codegraph folder, but we need one with codegraph.db
-  let current = absolutePath;
-  const root = path.parse(current).root;
-
-  while (current !== root) {
-    const parent = path.dirname(current);
-    if (parent === current) break;
-    current = parent;
-
-    if (isInitialized(current)) {
-      return current;
-    }
+  // Use findNearestCodeGraphRoot: walks up + git-worktree fallback.
+  // It checks isInitialized internally, so it only returns roots with codegraph.db.
+  const found = findNearestCodeGraphRoot(absolutePath);
+  if (found) {
+    return found;
   }
 
   // Not found - return original path (will fail later with helpful error)
